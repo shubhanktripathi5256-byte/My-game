@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+<title>My Mario Game</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+body{background:#0c1445;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;overflow:hidden;font-family:'Segoe UI',sans-serif;}
+
+#startScreen{
+  background:#fff;border-radius:24px;padding:36px 28px;
+  width:min(380px,92vw);text-align:center;
+  box-shadow:0 8px 40px rgba(0,0,0,0.5);
+}
+.start-avatar{width:86px;height:86px;border-radius:50%;border:4px solid #2563eb;object-fit:cover;margin-bottom:14px;}
+#startScreen h1{font-size:1.8rem;font-weight:800;color:#1a1a2e;margin-bottom:8px;}
+#startScreen p{color:#888;font-size:.88rem;margin-bottom:22px;line-height:1.6;}
+.btn-play{width:100%;padding:15px;background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;border:none;border-radius:13px;font-size:1.05rem;font-weight:800;cursor:pointer;box-shadow:0 4px 18px rgba(37,99,235,.4);}
+.hint{margin-top:14px;color:#94a3b8;font-size:.78rem;line-height:1.8;}
+
+#gameWrap{display:none;flex-direction:column;align-items:center;width:100%;height:100vh;}
+#hud{width:100%;max-width:800px;display:flex;justify-content:space-between;padding:10px 16px;}
+#hud span{color:#fff;font-weight:700;font-size:1rem;}
+
+#gameCanvas{display:block;background:#0c1445;}
+
+/* Mobile jump button */
+#jumpBtn{
+  position:fixed;bottom:24px;right:24px;
+  width:76px;height:76px;border-radius:50%;
+  background:rgba(37,99,235,0.9);
+  border:3px solid rgba(255,255,255,0.4);
+  color:#fff;font-size:2rem;
+  display:none;align-items:center;justify-content:center;
+  cursor:pointer;z-index:99;
+  box-shadow:0 4px 20px rgba(37,99,235,.6);
+  user-select:none;
+}
+
+#gameOver{
+  display:none;position:fixed;inset:0;
+  background:rgba(0,0,0,0.82);
+  align-items:center;justify-content:center;z-index:50;
+}
+.go-card{background:#fff;border-radius:24px;padding:36px 28px;width:min(300px,88vw);text-align:center;animation:pop .3s ease;}
+@keyframes pop{from{transform:scale(.8);opacity:0;}to{transform:scale(1);opacity:1;}}
+.go-avatar{width:68px;height:68px;border-radius:50%;border:3px solid #ef4444;object-fit:cover;margin-bottom:10px;}
+.go-card h2{font-size:1.8rem;font-weight:800;color:#1a1a2e;}
+.big-score{font-size:3rem;font-weight:800;color:#2563eb;margin:8px 0;}
+.go-msg{color:#64748b;font-size:.9rem;margin-bottom:20px;}
+.go-btns{display:flex;gap:10px;justify-content:center;}
+.btn-a{padding:13px 22px;background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;border:none;border-radius:11px;font-size:.95rem;font-weight:700;cursor:pointer;}
+.btn-b{padding:13px 22px;background:#f1f5f9;color:#1a1a2e;border:none;border-radius:11px;font-size:.95rem;font-weight:700;cursor:pointer;}
+</style>
+</head>
+<body>
+
+<div id="startScreen">
+  <img src="character.png" class="start-avatar" onerror="this.style.display='none'"/>
+  <h1>🎮 My Mario Game</h1>
+  <p>Jump over obstacles, collect coins<br>and survive as long as you can!</p>
+  <button class="btn-play" onclick="startGame()">▶ Play Now!</button>
+  <div class="hint">
+    📱 Mobile: Tap the ↑ button<br>
+    ⌨️ Laptop: SPACE or ↑ Arrow<br>
+    💡 Double Jump supported!
+  </div>
+</div>
+
+<div id="gameWrap">
+  <div id="hud">
+    <span id="hudScore">⭐ 0</span>
+    <span id="hudName">Player</span>
+    <span id="hudLives">❤️❤️❤️</span>
+  </div>
+  <canvas id="gameCanvas"></canvas>
+</div>
+
+<div id="jumpBtn">↑</div>
+
+<div id="gameOver">
+  <div class="go-card">
+    <img src="character.png" class="go-avatar" onerror="this.style.display='none'"/>
+    <h2>Game Over!</h2>
+    <div class="big-score" id="goScore">0</div>
+    <div class="go-msg" id="goMsg"></div>
+    <div class="go-btns">
+      <button class="btn-a" onclick="restartGame()">🔁 Again</button>
+      <button class="btn-b" onclick="goMenu()">🏠 Menu</button>
+    </div>
+  </div>
+</div>
+
+<audio id="bgm" src="music.mp3" loop></audio>
+
+<script>
+// ── YOUR NAME HERE ──
+const CHAR_NAME = 'Player'; // ← change to your name!
+
+// ── CANVAS ──
+const canvas = document.getElementById('gameCanvas');
+const ctx    = canvas.getContext('2d');
+
+// Fix canvas to exact pixel size
+function setupCanvas(){
+  const wrap = document.getElementById('gameWrap');
+  const hudH = document.getElementById('hud').offsetHeight;
+  const W = Math.min(800, window.innerWidth);
+  const H = Math.min(400, window.innerHeight - hudH - 10);
+  canvas.width  = W;
+  canvas.height = H;
+  return {W, H};
+}
+
+let CW = 800, CH = 400;
+const GY_RATIO = 0.79; // ground at 79% of canvas height
+
+// ── DETECT MOBILE ──
+const isMobile = ('ontouchstart' in window) || window.innerWidth < 700;
+
+// ── GAME VARS ──
+let running = false, raf = 0;
+let score = 0, lives = 3, spd = 5, fr = 0;
+let invincible = false, invTimer = 0, jumpCount = 0;
+let obstacles = [], coins = [], clouds = [], stars = [], particles = [];
+let obsTimer = 0, obsInterval = 90, coinTimer = 0, gndX = 0;
+let GY = 315; // will be recalculated
+
+let P = {}; // player object
+
+const pImg = new Image();
+pImg.src = 'character.png';
+
+// ── START GAME ──
+function startGame(){
+  document.getElementById('startScreen').style.display = 'none';
+  document.getElementById('gameWrap').style.display    = 'flex';
+
+  const dims = setupCanvas();
+  CW = dims.W; CH = dims.H;
+  GY = Math.floor(CH * GY_RATIO);
+
+  // Mobile jump button
+  if(isMobile){
+    const jb = document.getElementById('jumpBtn');
+    jb.style.display = 'flex';
+    jb.ontouchstart = e => { e.preventDefault(); doJump(); };
+  }
+
+  // Controls
+  document.addEventListener('keydown', e => {
+    if((e.code==='Space'||e.code==='ArrowUp') && running){ e.preventDefault(); doJump(); }
+  });
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); doJump(); }, {passive:false});
+  canvas.addEventListener('mousedown', () => doJump());
+
+  initBg();
+  resetGame();
+  loop();
+
+  const bgm = document.getElementById('bgm');
+  bgm.volume = 0.5;
+  bgm.play().catch(()=>{});
+}
+
+function initBg(){
+  stars = [];
+  for(let i=0;i<70;i++) stars.push({x:Math.random()*CW, y:Math.random()*(GY-40), r:Math.random()*1.5+.4, sp:Math.random()*.25+.05});
+  clouds = [];
+  for(let i=0;i<5;i++) clouds.push({x:Math.random()*CW, y:20+Math.random()*60, w:60+Math.random()*60, sp:.3+Math.random()*.4});
+}
+
+function resetGame(){
+  score=0; lives=3; spd=5; fr=0;
+  obstacles=[]; coins=[]; particles=[];
+  obsTimer=0; coinTimer=0; gndX=0;
+  invincible=false; invTimer=0; jumpCount=0;
+  P = {x:100, y:GY-60, w:50, h:56, vy:0, onGround:true};
+  updateHUD();
+  running = true;
+}
+
+function goMenu(){
+  running=false; cancelAnimationFrame(raf);
+  document.getElementById('bgm').pause();
+  document.getElementById('gameOver').style.display='none';
+  document.getElementById('gameWrap').style.display='none';
+  document.getElementById('jumpBtn').style.display='none';
+  document.getElementById('startScreen').style.display='block';
+}
+
+// ── JUMP ──
+function doJump(){
+  if(!running) return;
+  if(jumpCount < 2){
+    P.vy = jumpCount===0 ? -13 : -11;
+    P.onGround = false;
+    jumpCount++;
+    sfxJump();
+  }
+}
+
+// ── SFX ──
+let Actx;
+function getAC(){ if(!Actx) Actx=new(window.AudioContext||window.webkitAudioContext)(); return Actx; }
+function beep(f,t,v,d,f2){
+  try{
+    const a=getAC(),o=a.createOscillator(),g=a.createGain();
+    o.type=t; o.connect(g); g.connect(a.destination);
+    o.frequency.setValueAtTime(f,a.currentTime);
+    if(f2) o.frequency.exponentialRampToValueAtTime(f2,a.currentTime+d*.6);
+    g.gain.setValueAtTime(v,a.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001,a.currentTime+d);
+    o.start(); o.stop(a.currentTime+d);
+  }catch(e){}
+}
+function sfxJump(){ beep(350,'sine',.12,.15,750); }
+function sfxCoin(){ beep(880,'square',.08,.13,1400); }
+function sfxHit(){  beep(160,'sawtooth',.2,.25,55); }
+
+// ── SPAWN ──
+const OTYPES=[
+  {t:'pipe',  w:40,h:70,c:'#16a34a',tc:'#15803d'},
+  {t:'pipe',  w:40,h:50,c:'#16a34a',tc:'#15803d'},
+  {t:'pipe',  w:40,h:88,c:'#16a34a',tc:'#15803d'},
+  {t:'cactus',w:30,h:60,c:'#15803d',tc:'#166534'},
+  {t:'block', w:40,h:40,c:'#b45309',tc:'#92400e'},
+];
+
+function spawnObs(){
+  const t = OTYPES[Math.floor(Math.random()*OTYPES.length)];
+  obstacles.push({x:CW+10, y:GY-t.h, w:t.w, h:t.h, t:t.t, c:t.c, tc:t.tc});
+}
+function spawnCoin(){
+  const ys = [GY-90, GY-130, GY-170];
+  coins.push({x:CW+10, y:ys[Math.floor(Math.random()*3)], r:12, a:0});
+}
+function spawnParticles(x,y,col){
+  for(let i=0;i<7;i++) particles.push({x,y,vx:(Math.random()-.5)*6,vy:-Math.random()*5-1,life:35,col});
+}
+
+// ── UPDATE ──
+function update(){
+  fr++;
+  score++;
+  spd = Math.min(14, 5 + Math.floor(score/250)*0.5);
+  obsInterval = Math.max(42, 90 - Math.floor(score/350)*5);
+
+  // Player physics
+  P.vy += 0.55;
+  P.y  += P.vy;
+  if(P.y >= GY - P.h){
+    P.y = GY - P.h;
+    P.vy = 0;
+    P.onGround = true;
+    jumpCount = 0;
+  } else {
+    P.onGround = false;
+  }
+
+  // Invincibility cooldown
+  if(invincible){ invTimer--; if(invTimer<=0) invincible=false; }
+
+  // Spawn obstacles
+  obsTimer++;
+  if(obsTimer >= obsInterval){ spawnObs(); obsTimer=0; }
+
+  // Spawn coins
+  coinTimer++;
+  if(coinTimer >= 60){ if(Math.random()<0.6) spawnCoin(); coinTimer=0; }
+
+  // Update obstacles & collision
+  obstacles = obstacles.filter(o=>{
+    o.x -= spd;
+    if(!invincible && rectsHit(P, o)){
+      lives--;
+      invincible = true;
+      invTimer = 100;
+      sfxHit();
+      spawnParticles(P.x+P.w/2, P.y+P.h/2, '#ef4444');
+      updateHUD();
+      if(lives <= 0){ endGame(); return false; }
+    }
+    return o.x > -60;
+  });
+
+  // Update coins & collection
+  coins = coins.filter(c=>{
+    c.x -= spd;
+    c.a++;
+    if(circHit(c, P)){
+      score += 50;
+      sfxCoin();
+      spawnParticles(c.x, c.y, '#fbbf24');
+      return false;
+    }
+    return c.x > -30;
+  });
+
+  // Particles
+  particles = particles.filter(p=>{
+    p.x+=p.vx; p.y+=p.vy; p.vy+=0.25; p.life--;
+    return p.life>0;
+  });
+
+  // Scroll bg
+  stars.forEach(s=>{ s.x-=s.sp; if(s.x<0) s.x=CW; });
+  clouds.forEach(c=>{ c.x-=c.sp; if(c.x<-140) c.x=CW+50; });
+  gndX = (gndX - spd) % 40;
+
+  updateHUD();
+}
+
+function rectsHit(a, b){
+  const pad = 8;
+  return a.x+pad < b.x+b.w-pad
+      && a.x+a.w-pad > b.x+pad
+      && a.y+pad < b.y+b.h
+      && a.y+a.h-pad > b.y;
+}
+function circHit(c, r){
+  const cx = Math.max(r.x, Math.min(c.x, r.x+r.w));
+  const cy = Math.max(r.y, Math.min(c.y, r.y+r.h));
+  return (c.x-cx)**2 + (c.y-cy)**2 < c.r**2;
+}
+
+// ── DRAW ──
+function draw(){
+  // Sky gradient
+  const sky = ctx.createLinearGradient(0,0,0,GY);
+  sky.addColorStop(0,'#0c1445');
+  sky.addColorStop(1,'#1e3a6e');
+  ctx.fillStyle=sky;
+  ctx.fillRect(0,0,CW,CH);
+
+  // Stars
+  stars.forEach(s=>{
+    ctx.fillStyle=`rgba(255,255,255,${0.3+Math.sin(fr*.05+s.x)*.3})`;
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+  });
+
+  // Moon
+  ctx.fillStyle='#fef9c3';
+  ctx.beginPath(); ctx.arc(CW-90,45,26,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#1e3a6e';
+  ctx.beginPath(); ctx.arc(CW-80,39,20,0,Math.PI*2); ctx.fill();
+
+  // Clouds
+  clouds.forEach(c=>{
+    ctx.fillStyle='rgba(255,255,255,0.1)';
+    ctx.beginPath(); ctx.ellipse(c.x,c.y,c.w/2,16,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(c.x-20,c.y+6,c.w/3,12,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(c.x+22,c.y+5,c.w/3.5,11,0,0,Math.PI*2); ctx.fill();
+  });
+
+  // Ground
+  ctx.fillStyle='#166534'; ctx.fillRect(0,GY,CW,CH-GY);
+  ctx.fillStyle='#16a34a'; ctx.fillRect(0,GY,CW,12);
+  ctx.fillStyle='#374151'; ctx.fillRect(0,GY+12,CW,CH-GY-12);
+
+  // Ground lines
+  ctx.strokeStyle='rgba(0,0,0,0.15)'; ctx.lineWidth=1;
+  for(let x=gndX; x<CW; x+=40){
+    ctx.beginPath(); ctx.moveTo(x,GY+12); ctx.lineTo(x,CH); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(0,GY+28); ctx.lineTo(CW,GY+28); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0,GY+46); ctx.lineTo(CW,GY+46); ctx.stroke();
+
+  // Grass tufts
+  ctx.fillStyle='#22c55e';
+  for(let x=gndX; x<CW; x+=40){
+    ctx.beginPath(); ctx.arc(x+8,GY+6,4,Math.PI,0); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+22,GY+5,5,Math.PI,0); ctx.fill();
+  }
+
+  // Coins
+  coins.forEach(c=>{
+    const b = Math.sin(c.a*.1)*3;
+    ctx.shadowColor='#fbbf24'; ctx.shadowBlur=12;
+    ctx.fillStyle='#fbbf24';
+    ctx.beginPath(); ctx.arc(c.x,c.y+b,c.r,0,Math.PI*2); ctx.fill();
+    ctx.shadowBlur=0;
+    ctx.fillStyle='#f59e0b';
+    ctx.beginPath(); ctx.arc(c.x,c.y+b,c.r-4,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff8';
+    ctx.font='bold 9px Segoe UI'; ctx.textAlign='center';
+    ctx.fillText('★',c.x,c.y+b+3);
+    ctx.textAlign='left';
+  });
+
+  // Obstacles
+  obstacles.forEach(o=>drawObs(o));
+
+  // Particles
+  particles.forEach(p=>{
+    ctx.globalAlpha = p.life/35;
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x,p.y,4,0,Math.PI*2); ctx.fill();
+  });
+  ctx.globalAlpha=1;
+
+  // Player
+  drawPlayer();
+}
+
+function drawObs(o){
+  if(o.t==='pipe'){
+    // Pipe body
+    ctx.fillStyle=o.c;
+    ctx.beginPath(); ctx.roundRect(o.x+4,o.y+18,o.w-8,o.h-18,3); ctx.fill();
+    // Pipe cap
+    ctx.fillStyle=o.tc;
+    ctx.beginPath(); ctx.roundRect(o.x,o.y,o.w,18,5); ctx.fill();
+    // Shine
+    ctx.fillStyle='rgba(255,255,255,0.12)';
+    ctx.fillRect(o.x+7,o.y+3,6,o.h-6);
+  } else if(o.t==='cactus'){
+    ctx.fillStyle=o.c;
+    ctx.fillRect(o.x+10,o.y,10,o.h);
+    ctx.fillRect(o.x,o.y+18,10,8);
+    ctx.fillRect(o.x+20,o.y+14,10,8);
+    ctx.fillStyle=o.tc;
+    ctx.beginPath();
+    ctx.moveTo(o.x+13,o.y-7); ctx.lineTo(o.x+17,o.y); ctx.lineTo(o.x+11,o.y);
+    ctx.fill();
+  } else {
+    // Mystery block
+    ctx.fillStyle=o.c;
+    ctx.beginPath(); ctx.roundRect(o.x,o.y,o.w,o.h,6); ctx.fill();
+    ctx.fillStyle=o.tc;
+    ctx.fillRect(o.x+5,o.y+5,o.w/2-6,6);
+    ctx.fillRect(o.x+5,o.y+14,o.w-10,3);
+    ctx.fillStyle='#fef08a';
+    ctx.font='bold 20px Segoe UI'; ctx.textAlign='center';
+    ctx.fillText('?',o.x+o.w/2,o.y+o.h-7);
+    ctx.textAlign='left';
+  }
+}
+
+function drawPlayer(){
+  // Flicker when invincible
+  if(invincible && Math.floor(invTimer/6)%2===0) return;
+
+  ctx.save();
+
+  // Lean in air
+  if(!P.onGround){
+    ctx.translate(P.x+P.w/2, P.y+P.h/2);
+    ctx.rotate(-0.12);
+    ctx.translate(-(P.x+P.w/2), -(P.y+P.h/2));
+  }
+
+  const imgOk = pImg.complete && pImg.naturalWidth > 0;
+
+  if(imgOk){
+    // Clip to circle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(P.x+P.w/2, P.y+P.h/2, P.w/2, 0, Math.PI*2);
+    ctx.clip();
+    ctx.drawImage(pImg, P.x, P.y, P.w, P.h);
+    ctx.restore();
+
+    // Ring
+    ctx.shadowColor = invincible ? '#ef4444' : '#60a5fa';
+    ctx.shadowBlur  = 14;
+    ctx.strokeStyle = invincible ? '#ef4444' : '#3b82f6';
+    ctx.lineWidth   = 3;
+    ctx.beginPath(); ctx.arc(P.x+P.w/2, P.y+P.h/2, P.w/2, 0, Math.PI*2); ctx.stroke();
+    ctx.shadowBlur  = 0;
+  } else {
+    // Default fallback char
+    ctx.fillStyle='#2563eb';
+    ctx.beginPath(); ctx.roundRect(P.x+8,P.y+22,P.w-16,P.h-22,5); ctx.fill();
+    ctx.fillStyle='#fde68a';
+    ctx.beginPath(); ctx.arc(P.x+P.w/2,P.y+14,14,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#dc2626';
+    ctx.fillRect(P.x+P.w/2-12,P.y-2,24,7);
+    ctx.fillRect(P.x+P.w/2-8,P.y-15,16,14);
+    ctx.fillStyle='#1a1a2e';
+    ctx.beginPath(); ctx.arc(P.x+P.w/2-4,P.y+12,2.2,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(P.x+P.w/2+4,P.y+12,2.2,0,Math.PI*2); ctx.fill();
+  }
+
+  // Animated legs
+  const la = P.onGround ? Math.sin(fr*0.28)*12 : 0;
+  ctx.strokeStyle='#1e40af'; ctx.lineWidth=5; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(P.x+P.w/2-5,P.y+P.h); ctx.lineTo(P.x+P.w/2-11+la,P.y+P.h+14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(P.x+P.w/2+5,P.y+P.h); ctx.lineTo(P.x+P.w/2+11-la,P.y+P.h+14); ctx.stroke();
+  ctx.fillStyle='#dc2626';
+  ctx.beginPath(); ctx.ellipse(P.x+P.w/2-11+la,P.y+P.h+14,8,4,0,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(P.x+P.w/2+11-la,P.y+P.h+14,8,4,0,0,Math.PI*2); ctx.fill();
+
+  // Name tag
+  ctx.font='bold 11px Segoe UI';
+  const tw = ctx.measureText(CHAR_NAME).width;
+  ctx.fillStyle='rgba(0,0,0,0.55)';
+  ctx.beginPath(); ctx.roundRect(P.x+P.w/2-tw/2-7,P.y-26,tw+14,17,5); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.textAlign='center';
+  ctx.fillText(CHAR_NAME, P.x+P.w/2, P.y-13);
+  ctx.textAlign='left';
+
+  ctx.restore();
+}
+
+// ── GAME LOOP ──
+function loop(){
+  if(!running) return;
+  update();
+  draw();
+  raf = requestAnimationFrame(loop);
+}
+
+function updateHUD(){
+  document.getElementById('hudScore').textContent = `⭐ ${score}`;
+  document.getElementById('hudName').textContent  = CHAR_NAME;
+  document.getElementById('hudLives').textContent = '❤️'.repeat(Math.max(0,lives));
+}
+
+function endGame(){
+  running = false;
+  cancelAnimationFrame(raf);
+  document.getElementById('bgm').pause();
+  document.getElementById('goScore').textContent = score;
+  const msgs = [
+    [2000,'🏆 LEGENDARY! You are unstoppable!'],
+    [1000,'🔥 Amazing! Total pro!'],
+    [500, '😎 Great run! Keep going!'],
+    [200, '👍 Good try! More practice!'],
+    [0,   '💪 Never give up bro!'],
+  ];
+  document.getElementById('goMsg').textContent = msgs.find(m=>score>=m[0])[1];
+  document.getElementById('gameOver').style.display = 'flex';
+}
+
+function restartGame(){
+  document.getElementById('gameOver').style.display='none';
+  const bgm=document.getElementById('bgm');
+  bgm.currentTime=0; bgm.play().catch(()=>{});
+  resetGame();
+  loop();
+}
+</script>
+</body>
+</html>
